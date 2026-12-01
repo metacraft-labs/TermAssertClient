@@ -1,6 +1,6 @@
 ## Reprobuild project file for TermAssertClient.
 ##
-## **Typed-Cross-Project-Deps rollout, Wave-0 leaf.** Despite the "Client"
+## **A leaf package.** Despite the "Client"
 ## name and the AGENTS.md note about "requires TermAssert sibling", this repo
 ## is a self-contained pure-Nim leaf: the companion IPC-client library a
 ## child process links to coordinate with a TermAssert harness over a
@@ -147,7 +147,7 @@ package term_assert_client:
   library term_assert_client
 
   build:
-    # Two-edge test template (Package-Model.md §"The test template"): one
+    # Reprobuild's two-edge test template: one
     # compile BUILD edge + one EXECUTE edge per runnable test file. BUILD
     # halves collect into ``test-builds`` (compile verification); EXECUTE
     # halves collect into ``test`` so ``repro test`` / ``repro build test``
