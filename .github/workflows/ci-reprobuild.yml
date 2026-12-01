@@ -4,12 +4,11 @@ name: CI (reprobuild)
 # deterministic dev env through reprobuild instead of `nix develop` or
 # `env.ps1`. Runs alongside the existing `ci.yml` (`nix`) and any
 # `windows-build.yml` (`windows-diy`) entries so regressions in either
-# of the older paths still gate merges. The reprobuild run is additive,
-# not a replacement: it checks that the `repro.nim` recipe stays in step
-# with the Nix dev shell and `env.ps1`, so `repro build` / `repro test`
-# must build and run what `just build` / `just test` do, on all five
-# platforms. An older flavor leaves the CI matrix only once reprobuild is
-# the documented dev path on that OS.
+# of the older paths still gate merges. `just build` / `just test` are
+# `repro build` / `repro test`, so this workflow runs those two commands and
+# no separate `just` cross-check: it would repeat the same graph. An older
+# flavor leaves the CI matrix only once reprobuild is the documented dev path
+# on that OS.
 #
 # The `setup-dev-env` composite action accepts `env-flavor: reprobuild`
 # (target state per the policy). When the action's reprobuild branch
@@ -122,10 +121,8 @@ jobs:
           owner: metacraft-labs
 
       - name: repro build
-        # Builds the conventional `build` collection declared in
-        # `repro.nim`. Verifies the primary shipping artefact (the
-        # recorder binary or extension) materialises through the
-        # reprobuild engine identically to `just build`.
+        # A bare `repro build` builds the test binaries (`test-builds`):
+        # this library has no other product. `just build` runs the same.
         run: dev-exec repro build
 
       - name: Refresh authentication before repro test
@@ -136,35 +133,8 @@ jobs:
           owner: metacraft-labs
 
       - name: repro test
-        # Materialises the `test` collection.
+        # Materialises the `test` collection. `just test` runs the same.
         run: dev-exec repro test
-
-      - name: Refresh authentication before just build (cross-check)
-        uses: metacraft-labs/metacraft-github-actions/refresh-build-auth@dev
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
-      - name: just build (cross-check)
-        # Re-runs the legacy `just build` path inside the same env so
-        # we catch silent divergences between `repro build` outputs
-        # and what the dev shell + Justfile produce today.
-        env:
-          REPRO_TOOL_PROVISIONING: ${{ runner.os == 'Windows' && 'tarball' || 'nix' }}
-        run: dev-exec just build
-
-      - name: Refresh authentication before just test (cross-check)
-        uses: metacraft-labs/metacraft-github-actions/refresh-build-auth@dev
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
-      - name: just test (cross-check)
-        env:
-          REPRO_TOOL_PROVISIONING: ${{ runner.os == 'Windows' && 'tarball' || 'nix' }}
-        run: dev-exec just test
 
       # Diagnostics on failure. Three things below are load-bearing:
       #

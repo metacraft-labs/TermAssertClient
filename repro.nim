@@ -48,8 +48,13 @@
 ##   EXECUTE halves collect into ``test`` so ``repro build test`` /
 ##   ``repro test`` materialise the runnable closure.
 ##
-## **Module search path + compile flags.** TermAssertClient ships no
-## ``config.nims`` / ``nim.cfg``; its ``Justfile`` supplies
+## **What ``repro build`` / ``repro test`` run.** The ``Justfile``'s
+## ``build`` and ``test`` recipes are ``repro build`` and ``repro test``. The
+## old ``build`` compiled each file of the ``Justfile``'s ``tests`` list and
+## the old ``test`` (``test-orc``) compiled and ran each; here every file of
+## that list (``clientTestSpecs``) has a BUILD edge and an EXECUTE edge.
+##
+## **Module search path + compile flags.** The ``Justfile`` supplies
 ## ``--path:src --path:tests`` on every ``nim c``. Of those,
 ## ``--path:tests`` is redundant — the one test imports no ``tests/``-local
 ## helper module (only ``term_assert_client`` from ``src/``). So the BUILD
@@ -65,10 +70,10 @@
 ## skip()``, and it drives the client requests from spawned
 ## ``Thread``s while the in-process server replies; compiling without
 ## ``--threads:on`` would collapse the test to a ``skip()``. The
-## ``--styleCheck:usages --styleCheck:error`` from ``nim-flags`` is a style
-## toggle that doesn't change the produced binary and isn't part of the
-## typed ``nim c`` surface, so it's omitted — the corpus compiles + runs
-## identically without it.
+## ``--styleCheck:usages --styleCheck:error`` from ``nim-flags`` is not part
+## of the typed ``nim c`` surface; the repo-root ``config.nims``, which every
+## compile in this checkout reads (it is an input of each BUILD edge), sets
+## both, so the graph's compiles keep the style gate.
 ##
 ## **Native IPC transport.** The original smoke retains its Unix-domain peer
 ## on Unix and executes a real independent named-pipe peer on Windows.
@@ -128,7 +133,7 @@ package term_assert_client:
       "clang"
     else:
       "gcc >=12"
-    # Original Just cross-check command closure (Justfile shell and recipes).
+    # The Justfile's shell and the tools its direct recipes call.
     "just >=1"
     "bash >=4"
     "mkdir"
@@ -149,8 +154,8 @@ package term_assert_client:
     # materialise the runnable closure (each execute edge transitively
     # depends on its build edge).
     #
-    # ``paths = @["src"]`` supplies ``--path:src`` (TermAssertClient has no
-    # ``config.nims``; only ``import term_assert_client`` needs it — the
+    # ``paths = @["src"]`` supplies ``--path:src`` (only
+    # ``import term_assert_client`` needs it — the
     # test imports no ``tests/``-local helper). ``src`` is an ``extraInput``
     # so the backend source is a declared input of the compile. Flags
     # reproduce the repo's default matrix point (``_matrix orc release on``):
