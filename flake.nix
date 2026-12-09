@@ -93,6 +93,14 @@
                 entry = "just lint";
                 language = "system";
                 pass_filenames = false;
+                # The `checks.pre-commit` derivation runs hooks in the Nix sandbox,
+                # whose PATH carries only the hooks' `extraPackages`; `just lint`
+                # needs the same tools the dev shell provides.
+                extraPackages = with pkgs; [
+                  just
+                  nim
+                  nixfmt-rfc-style
+                ];
               };
             };
           };
