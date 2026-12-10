@@ -45,7 +45,7 @@ _matrix mm mode threads:
         -r $t 2>&1 | tee -a test-logs/{{mm}}-{{mode}}-threads-{{threads}}.log; \
     done
 
-lint: lint-nim lint-nix
+lint: lint-nim lint-nix lint-ci
 
 lint-nim:
     @mkdir -p test-logs
@@ -57,6 +57,10 @@ lint-nim:
 
 lint-nix:
     nixfmt --check flake.nix
+
+# Every test recipe here (`test`, `test-*`) is run by a CI workflow.
+lint-ci:
+    bash tests/test_ci_reaches_every_test_recipe.sh
 
 format: format-nim format-nix
 
@@ -84,6 +88,7 @@ clean:
     find tests -maxdepth 1 -type f -executable -name "test_*" -not -name "*.nim" -delete
 
 # Entering the dev shell from another git repository must write nothing there.
-# Runs `nix develop`, so it is not part of the in-shell test recipes.
+# Runs `nix develop`, so it is not part of the in-shell test recipes; CI runs it
+# from outside the dev shell (ci.yml, `dev-shell` job).
 test-dev-shell:
     bash tests/test_dev_shell_writes_nothing_elsewhere.sh

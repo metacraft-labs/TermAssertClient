@@ -8,8 +8,11 @@ on:
     # which runs no CI (branching policy, "`agents` Has No CI").
     branches: [main, dev, stable]
 
-# The tests run in ci-reprobuild.yml: `just test` is `repro test`, so a job
-# here running `just test` would repeat that lane.
+# `just test` is `repro test`, which ci-reprobuild.yml runs, so no job here
+# runs `just test`. The jobs below run the Justfile's other test recipes, which
+# that lane does not reach: the `test-all` cells and the dev-shell test.
+# tests/test_ci_reaches_every_test_recipe.sh (part of `just lint`) fails when a
+# test recipe is run by no workflow.
 jobs:
   lint:
     name: Lint
@@ -24,3 +27,46 @@ jobs:
           name: lint-logs
           path: test-logs/
           retention-days: 30
+
+  # The `test-all` matrix: the protocol tests compiled and run by the
+  # Justfile's `nim c` recipes in the Nix dev shell, in each memory-management
+  # and threading configuration. `repro test` covers only the orc/threads:on
+  # point; ORC also runs here so the four cells are the set `just test-all`
+  # runs. One step per cell, each run even when an earlier cell failed, so every
+  # cell reports its own result.
+  test-matrix:
+    name: Test matrix (linux, orc/arc/refc, threads on/off)
+    runs-on: [self-hosted, linux, x64]
+    steps:
+      - uses: actions/checkout@v4
+      - id: nix
+        uses: metacraft-labs/devops-modules/.github/setup-nix@dev
+      - name: orc/release/threads:on
+        if: ${{ !cancelled() && steps.nix.outcome == 'success' }}
+        run: nix develop --command just test-orc
+      - name: arc/release/threads:on
+        if: ${{ !cancelled() && steps.nix.outcome == 'success' }}
+        run: nix develop --command just test-arc
+      - name: refc/release/threads:on
+        if: ${{ !cancelled() && steps.nix.outcome == 'success' }}
+        run: nix develop --command just test-refc
+      - name: orc/release/threads:off
+        if: ${{ !cancelled() && steps.nix.outcome == 'success' }}
+        run: nix develop --command just test-threads-off
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-matrix-logs
+          path: test-logs/
+          retention-days: 30
+
+  # The test enters the dev shell itself (`nix develop` from a scratch git
+  # repository and from this one), so it runs from outside the dev shell, with
+  # `just` taken from the flake's own locked nixpkgs.
+  dev-shell:
+    name: Dev shell writes nothing elsewhere (linux)
+    runs-on: [self-hosted, linux, x64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: metacraft-labs/devops-modules/.github/setup-nix@dev
+      - run: nix shell --inputs-from . nixpkgs#just --command just test-dev-shell
