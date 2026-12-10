@@ -22,8 +22,8 @@ the main [TermAssert](../TermAssert) repo. Public, MIT-licensed.
 ## Commands
 
 ```sh
-just build           # compile every test as a smoke check
-just test            # run the integration suite (requires TermAssert sibling)
+just build           # repro build: compile every test (the repro.nim graph)
+just test            # repro test: run the tests (the repro.nim graph)
 just lint            # nim check + nixfmt --check
 just format          # nimpretty + nixfmt
 ```

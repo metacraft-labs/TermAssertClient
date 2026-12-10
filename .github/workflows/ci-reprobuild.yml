@@ -4,12 +4,11 @@ name: CI (reprobuild)
 # deterministic dev env through reprobuild instead of `nix develop` or
 # `env.ps1`. Runs alongside the existing `ci.yml` (`nix`) and any
 # `windows-build.yml` (`windows-diy`) entries so regressions in either
-# of the older paths still gate merges. The reprobuild run is additive,
-# not a replacement: it checks that the `repro.nim` recipe stays in step
-# with the Nix dev shell and `env.ps1`, so `repro build` / `repro test`
-# must build and run what `just build` / `just test` do, on all five
-# platforms. An older flavor leaves the CI matrix only once reprobuild is
-# the documented dev path on that OS.
+# of the older paths still gate merges. `just build` / `just test` are
+# `repro build` / `repro test`, so this workflow runs those two commands and
+# no separate `just` cross-check: it would repeat the same graph. An older
+# flavor leaves the CI matrix only once reprobuild is the documented dev path
+# on that OS.
 #
 # The `setup-dev-env` composite action accepts `env-flavor: reprobuild`
 # (target state per the policy). When the action's reprobuild branch
@@ -80,19 +79,15 @@ jobs:
         uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
         with:
           env-flavor: reprobuild
-          # Reprobuild v0.2.23, built from source: that release publishes no
-          # Linux ARM64 bundle, so an installed release (repro-version) would
-          # leave the linux-arm64 leg without an engine. The bootstrap sources
-          # the action would otherwise take from their floating `dev` are held
-          # at the revisions v0.2.23's own flake.lock pins, so the engine CI
-          # builds is the release: RunQuota on every leg, io-mon and
-          # nim-stackable-hooks on the Windows legs. The Linux/macOS legs
-          # already take io-mon from that flake.lock.
-          repro-from-source: true
-          repro-build-pin: 9dbf4e710d7cc0b9a79a4bcd54c931afb6849dd0
-          repro-runquota-pin: 9818dc0c90be8ba7993424a7bbfbb6e009ffa965
-          repro-io-mon-pin: 7a9b2f331024f4bc0b952bcab89b1dc48525d804
-          repro-stackable-hooks-pin: c1d55ce33fb2a29e4cf8d8bdbe1713f355370d0a
+          # The engine is the fleet's Reprobuild pin (setup-reprobuild's
+          # pins/reprobuild.json), built from source at that commit. No
+          # repro-version, repro-build-pin or bootstrap-input override is
+          # passed: any of them would make setup-reprobuild rebuild the
+          # engine here instead of taking the build of the pinned commit
+          # from cache. With none, Linux substitutes that commit's flake
+          # package from the binary cache (route 0) and Windows installs the
+          # commit's `pin-<commit>` prerelease (route 0w); a cache miss, and
+          # macOS, build the pinned commit from source.
           gh-token: ${{ steps.ci_token.outputs.token }}
           # The installation token above expires one hour after it is minted,
           # and building reprobuild from source takes about that long on its
@@ -126,10 +121,8 @@ jobs:
           owner: metacraft-labs
 
       - name: repro build
-        # Builds the conventional `build` collection declared in
-        # `repro.nim`. Verifies the primary shipping artefact (the
-        # recorder binary or extension) materialises through the
-        # reprobuild engine identically to `just build`.
+        # A bare `repro build` builds the test binaries (`test-builds`):
+        # this library has no other product. `just build` runs the same.
         run: dev-exec repro build
 
       - name: Refresh authentication before repro test
@@ -140,35 +133,8 @@ jobs:
           owner: metacraft-labs
 
       - name: repro test
-        # Materialises the `test` collection.
+        # Materialises the `test` collection. `just test` runs the same.
         run: dev-exec repro test
-
-      - name: Refresh authentication before just build (cross-check)
-        uses: metacraft-labs/metacraft-github-actions/refresh-build-auth@dev
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
-      - name: just build (cross-check)
-        # Re-runs the legacy `just build` path inside the same env so
-        # we catch silent divergences between `repro build` outputs
-        # and what the dev shell + Justfile produce today.
-        env:
-          REPRO_TOOL_PROVISIONING: ${{ runner.os == 'Windows' && 'tarball' || 'nix' }}
-        run: dev-exec just build
-
-      - name: Refresh authentication before just test (cross-check)
-        uses: metacraft-labs/metacraft-github-actions/refresh-build-auth@dev
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
-      - name: just test (cross-check)
-        env:
-          REPRO_TOOL_PROVISIONING: ${{ runner.os == 'Windows' && 'tarball' || 'nix' }}
-        run: dev-exec just test
 
       # Diagnostics on failure. Three things below are load-bearing:
       #

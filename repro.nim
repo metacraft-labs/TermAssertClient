@@ -1,6 +1,6 @@
 ## Reprobuild project file for TermAssertClient.
 ##
-## **Typed-Cross-Project-Deps rollout, Wave-0 leaf.** Despite the "Client"
+## **A leaf package.** Despite the "Client"
 ## name and the AGENTS.md note about "requires TermAssert sibling", this repo
 ## is a self-contained pure-Nim leaf: the companion IPC-client library a
 ## child process links to coordinate with a TermAssert harness over a
@@ -48,8 +48,13 @@
 ##   EXECUTE halves collect into ``test`` so ``repro build test`` /
 ##   ``repro test`` materialise the runnable closure.
 ##
-## **Module search path + compile flags.** TermAssertClient ships no
-## ``config.nims`` / ``nim.cfg``; its ``Justfile`` supplies
+## **What ``repro build`` / ``repro test`` run.** The ``Justfile``'s
+## ``build`` and ``test`` recipes are ``repro build`` and ``repro test``. The
+## old ``build`` compiled each file of the ``Justfile``'s ``tests`` list and
+## the old ``test`` (``test-orc``) compiled and ran each; here every file of
+## that list (``clientTestSpecs``) has a BUILD edge and an EXECUTE edge.
+##
+## **Module search path + compile flags.** The ``Justfile`` supplies
 ## ``--path:src --path:tests`` on every ``nim c``. Of those,
 ## ``--path:tests`` is redundant — the one test imports no ``tests/``-local
 ## helper module (only ``term_assert_client`` from ``src/``). So the BUILD
@@ -65,10 +70,10 @@
 ## skip()``, and it drives the client requests from spawned
 ## ``Thread``s while the in-process server replies; compiling without
 ## ``--threads:on`` would collapse the test to a ``skip()``. The
-## ``--styleCheck:usages --styleCheck:error`` from ``nim-flags`` is a style
-## toggle that doesn't change the produced binary and isn't part of the
-## typed ``nim c`` surface, so it's omitted — the corpus compiles + runs
-## identically without it.
+## ``--styleCheck:usages --styleCheck:error`` from ``nim-flags`` is not part
+## of the typed ``nim c`` surface; the repo-root ``config.nims``, which every
+## compile in this checkout reads (it is an input of each BUILD edge), sets
+## both, so the graph's compiles keep the style gate.
 ##
 ## **Native IPC transport.** The original smoke retains its Unix-domain peer
 ## on Unix and executes a real independent named-pipe peer on Windows.
@@ -79,13 +84,21 @@
 ## The smoke uses five-second operation and ten-second fixture bounds; no pty
 ## or shared mutable resource requires a new named scheduling pool.
 ##
-## **Tool provisioning.** ``defaultToolProvisioning "path"`` matches the
-## canonical recipes: the nix dev shell puts ``nim`` + ``gcc`` on ``PATH``,
-## so the weak-local PATH resolver is the right default. Without it
+## **Tool provisioning.** On Linux and macOS the ``devEnv:`` block captures
+## the flake dev shell (``useFlakeDevShell()``), so ``repro exec`` / ``repro
+## build`` run with the declared tools (``nim``, the C compiler, ``just``,
+## ``bash`` and the coreutils) on ``PATH`` even when the caller did not enter
+## ``nix develop`` first, and ``path`` provisioning is the right default
+## there. Windows has no Nix dev shell, so it obtains every declared tool
+## from its pinned ``tarball`` realization instead of accepting whatever the
+## runner's ``PATH`` happens to hold. Without a provisioning default
 ## ``repro build`` refuses to run with "typed tool provisioning is required
 ## for uses declarations".
 
 import repro_project_dsl
+# ``useFlakeDevShell`` (the POSIX ``devEnv:`` below) lives in the stdlib's
+# foreign-environment module.
+import repro_dsl_stdlib/foreign_env
 
 # ``ct_test_nim_unittest`` supplies the ``buildNimUnittest.build(...)``
 # typed-tool used by the test BUILD edge and the ``edge.testBinary.run(...)``
@@ -115,7 +128,14 @@ const clientTestSpecs: seq[ClientTestSpec] = @[
 ]
 
 package term_assert_client:
-  defaultToolProvisioning "path"
+  # POSIX takes its toolchain from the flake dev shell; Windows has no Nix.
+  devEnv:
+    when not defined(windows):
+      useFlakeDevShell()
+
+  # Windows: pinned tarball realizations (no Nix there). POSIX: the tools
+  # the captured Nix dev shell puts on PATH.
+  defaultToolProvisioning(when defined(windows): "tarball" else: "path")
 
   uses:
     # Toolchain floor — the PATH-resolvable binaries the build needs.
@@ -128,7 +148,7 @@ package term_assert_client:
       "clang"
     else:
       "gcc >=12"
-    # Original Just cross-check command closure (Justfile shell and recipes).
+    # The Justfile's shell and the tools its direct recipes call.
     "just >=1"
     "bash >=4"
     "mkdir"
@@ -142,15 +162,15 @@ package term_assert_client:
   library term_assert_client
 
   build:
-    # Two-edge test template (Package-Model.md §"The test template"): one
+    # Reprobuild's two-edge test template: one
     # compile BUILD edge + one EXECUTE edge per runnable test file. BUILD
     # halves collect into ``test-builds`` (compile verification); EXECUTE
     # halves collect into ``test`` so ``repro test`` / ``repro build test``
     # materialise the runnable closure (each execute edge transitively
     # depends on its build edge).
     #
-    # ``paths = @["src"]`` supplies ``--path:src`` (TermAssertClient has no
-    # ``config.nims``; only ``import term_assert_client`` needs it — the
+    # ``paths = @["src"]`` supplies ``--path:src`` (only
+    # ``import term_assert_client`` needs it — the
     # test imports no ``tests/``-local helper). ``src`` is an ``extraInput``
     # so the backend source is a declared input of the compile. Flags
     # reproduce the repo's default matrix point (``_matrix orc release on``):

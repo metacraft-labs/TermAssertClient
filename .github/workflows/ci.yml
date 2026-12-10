@@ -4,7 +4,12 @@ on:
   push:
     branches: [main, dev, stable]
   pull_request:
+    # Named bases: an unfiltered trigger also runs on pull requests into `agents`,
+    # which runs no CI (branching policy, "`agents` Has No CI").
+    branches: [main, dev, stable]
 
+# The tests run in ci-reprobuild.yml: `just test` is `repro test`, so a job
+# here running `just test` would repeat that lane.
 jobs:
   lint:
     name: Lint
@@ -17,27 +22,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: lint-logs
-          path: test-logs/
-          retention-days: 30
-
-  test:
-    name: Test (${{ matrix.os }}, orc/release/threads:on)
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: linux
-            runner: [self-hosted, linux, x64]
-          - os: macos
-            runner: [self-hosted, macos, arm64]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: metacraft-labs/devops-modules/.github/setup-nix@dev
-      - run: nix develop --command just test
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-logs-${{ matrix.os }}
           path: test-logs/
           retention-days: 30

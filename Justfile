@@ -10,15 +10,17 @@ nim-flags := "--styleCheck:usages --styleCheck:error"
 
 tests := "tests/test_client_smoke.nim tests/test_nimcache_is_worktree_local.nim"
 
+# `build` and `test` go through the reprobuild graph (`repro.nim`), which has
+# one compile edge and one run edge per file of `tests` above, at the
+# orc/release/threads:on point with the same flags. `build` compiles every
+# test file; `test` compiles and runs them. CI runs the same commands. The
+# matrix recipes below (`test-orc`, `test-arc`, ...) call the compiler
+# directly.
 build:
-    @mkdir -p test-logs
-    @for t in {{tests}}; do \
-      echo "Building $t"; \
-      nim c {{nim-flags}} {{src-paths}} --mm:orc -d:release --threads:on \
-          -o:test-logs/$(basename $t .nim) $t 2>&1 | tee -a test-logs/build.log; \
-    done
+    repro build
 
-test: test-orc
+test:
+    repro test
 
 test-orc:
     just _matrix orc release on
