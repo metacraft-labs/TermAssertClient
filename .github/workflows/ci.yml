@@ -8,8 +8,14 @@ on:
     # which runs no CI (branching policy, "`agents` Has No CI").
     branches: [main, dev, stable]
 
-# The tests run in ci-reprobuild.yml: `just test` is `repro test`, so a job
-# here running `just test` would repeat that lane.
+# `just test` is `repro test`, which ci-reprobuild.yml runs; a job here running
+# `just test` would repeat that lane. That graph compiles only the
+# orc/release/threads:on cell, so the `matrix` job below runs every cell of
+# `just test-all` (ORC, ARC, REFC and threads off), each reported on its own,
+# and the `dev-shell` job runs `just test-dev-shell`, which enters the dev shell
+# itself. `just lint` checks that every test recipe of the Justfile is run by a
+# workflow or listed as manual-only in AGENTS.md
+# (tests/test_ci_runs_every_test_recipe.sh).
 jobs:
   lint:
     name: Lint
@@ -24,3 +30,32 @@ jobs:
           name: lint-logs
           path: test-logs/
           retention-days: 30
+
+  matrix:
+    name: Test (linux, ${{ matrix.cell }})
+    runs-on: [self-hosted, linux, x64]
+    strategy:
+      fail-fast: false
+      matrix:
+        # The recipes `just test-all` runs.
+        cell: [test-orc, test-arc, test-refc, test-threads-off]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: metacraft-labs/devops-modules/.github/setup-nix@dev
+      - run: nix develop --command just ${{ matrix.cell }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-logs-linux-${{ matrix.cell }}
+          path: test-logs/
+          retention-days: 30
+
+  dev-shell:
+    name: Dev shell (linux)
+    runs-on: [self-hosted, linux, x64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: metacraft-labs/devops-modules/.github/setup-nix@dev
+      # The test enters the dev shell itself, from a scratch repository and
+      # from this one; the outer shell only supplies `just`.
+      - run: nix develop --command just test-dev-shell

@@ -24,9 +24,28 @@ the main [TermAssert](../TermAssert) repo. Public, MIT-licensed.
 ```sh
 just build           # repro build: compile every test (the repro.nim graph)
 just test            # repro test: run the tests (the repro.nim graph)
-just lint            # nim check + nixfmt --check
+just lint            # nim check + nixfmt --check + CI reaches every test recipe
+just test-all        # the ORC, ARC, REFC and threads-off cells (direct nim c)
+just test-dev-shell  # entering the dev shell elsewhere writes nothing there
 just format          # nimpretty + nixfmt
 ```
+
+## CI
+
+`.github/workflows/ci-reprobuild.yml` runs `repro build` and `repro test`
+(`just build`, `just test`), whose graph builds and runs the tests at the
+orc/release/threads:on point. `.github/workflows/ci.yml` runs `just lint`, each
+cell of `just test-all` (`test-orc`, `test-arc`, `test-refc`,
+`test-threads-off`) as its own Linux job, and `just test-dev-shell`.
+
+`just lint` fails when a test recipe of the `Justfile` is neither run by a
+workflow nor listed below with the reason
+(`tests/test_ci_runs_every_test_recipe.sh`).
+
+### Manual-only test recipes
+
+None: CI runs every test recipe. List one here as
+``- `just <recipe>`: <why CI cannot run it>``.
 
 ## Project structure
 
@@ -35,7 +54,8 @@ src/
   term_assert_client.nim          # public top-level - one file
 tests/
   test_client_smoke.nim           # smoke test (constructor + URI handling)
-.github/workflows/ci.yml          # lint + test
+  test_ci_runs_every_test_recipe.sh  # every test recipe runs in CI (just lint)
+.github/workflows/ci.yml          # lint, test-all cells, dev-shell test
 flake.nix                         # nix devShell
 Justfile                          # build/test/lint/format
 term_assert_client.nimble         # single-source-of-truth version

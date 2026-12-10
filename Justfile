@@ -15,7 +15,7 @@ tests := "tests/test_client_smoke.nim tests/test_nimcache_is_worktree_local.nim"
 # orc/release/threads:on point with the same flags. `build` compiles every
 # test file; `test` compiles and runs them. CI runs the same commands. The
 # matrix recipes below (`test-orc`, `test-arc`, ...) call the compiler
-# directly.
+# directly; CI runs each of them (`matrix` in .github/workflows/ci.yml).
 build:
     repro build
 
@@ -45,7 +45,7 @@ _matrix mm mode threads:
         -r $t 2>&1 | tee -a test-logs/{{mm}}-{{mode}}-threads-{{threads}}.log; \
     done
 
-lint: lint-nim lint-nix
+lint: lint-nim lint-nix lint-ci
 
 lint-nim:
     @mkdir -p test-logs
@@ -57,6 +57,11 @@ lint-nim:
 
 lint-nix:
     nixfmt --check flake.nix
+
+# Every test recipe below is run by a workflow under .github/workflows or listed
+# as manual-only, with the reason, in AGENTS.md.
+lint-ci:
+    bash tests/test_ci_runs_every_test_recipe.sh
 
 format: format-nim format-nix
 
@@ -84,6 +89,7 @@ clean:
     find tests -maxdepth 1 -type f -executable -name "test_*" -not -name "*.nim" -delete
 
 # Entering the dev shell from another git repository must write nothing there.
-# Runs `nix develop`, so it is not part of the in-shell test recipes.
+# Runs `nix develop`, so it is not part of the in-shell test recipes; CI runs it
+# in its own job (`dev-shell` in .github/workflows/ci.yml).
 test-dev-shell:
     bash tests/test_dev_shell_writes_nothing_elsewhere.sh
