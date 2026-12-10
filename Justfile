@@ -58,8 +58,8 @@ lint-nim:
 lint-nix:
     nixfmt --check flake.nix
 
-# Every test recipe below is run by a workflow under .github/workflows or listed
-# as manual-only, with the reason, in AGENTS.md.
+# Every test recipe of this Justfile is run by a workflow under .github/workflows,
+# or AGENTS.md lists it as manual-only with the reason.
 lint-ci:
     bash tests/test_ci_runs_every_test_recipe.sh
 
