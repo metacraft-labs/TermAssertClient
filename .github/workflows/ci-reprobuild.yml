@@ -22,6 +22,17 @@ on:
     branches: [main, dev, stable]
 
 jobs:
+  # The Linux arm64 jobs run on the runner this job chooses: GitHub's hosted
+  # ubuntu-24.04-arm, or our own arm64 runners as the fallback.
+  choose-linux-arm64:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: read
+    uses: metacraft-labs/devops-modules/.github/workflows/reusable-choose-runner.yml@146ea35853f859bcf78cc5da7fa53705a825da30
+    with:
+      preferred: ubuntu-24.04-arm
+      fallback: '["self-hosted","linux","arm64"]'
+
   reprobuild:
     name: ${{ matrix.os }}-${{ matrix.arch }} — repro build/test ${{ matrix.os == 'windows' && matrix.arch == 'arm64' && '(x64 emulation)' || '' }}
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
@@ -32,9 +43,6 @@ jobs:
           - os: linux
             arch: x64
             runner: [self-hosted, linux, x64]
-          - os: linux
-            arch: arm64
-            runner: [self-hosted, linux, arm64]
           - os: macos
             arch: arm64
             runner: [self-hosted, macos, arm64]
@@ -171,6 +179,69 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: reprobuild-logs-${{ matrix.os }}-${{ matrix.arch }}
+          path: |
+            .repro/build/*/build-failure-report.json
+            .repro/build/*/build-engine-cache/actions/
+          include-hidden-files: true
+          retention-days: 7
+          if-no-files-found: warn
+
+  # The Linux arm64 leg of the job above, as a job of its own: it runs on
+  # the runner choose-linux-arm64 names and holds no credential that can
+  # write. Sources are read with the job's own token (contents: read), it
+  # has no cache login, and its logs go only to the artifact upload.
+  reprobuild-linux-arm64:
+    name: linux-arm64 — repro build/test
+    needs: choose-linux-arm64
+    permissions:
+      contents: read
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ fromJSON(needs.choose-linux-arm64.outputs.runs_on) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup dev env (reprobuild flavor)
+        # setup-dev-env clones the siblings listed in .github/sibling-repos
+        # (codetracer-trace-format, codetracer-trace-format-nim) at the
+        # workspace-lock-pinned revisions before materialising the env.
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
+        with:
+          env-flavor: reprobuild
+          # The engine is the fleet's Reprobuild pin (setup-reprobuild's
+          # pins/reprobuild.json), built from source at that commit. No
+          # repro-version, repro-build-pin or bootstrap-input override is
+          # passed: any of them would make setup-reprobuild rebuild the
+          # engine here instead of taking the build of the pinned commit
+          # from cache. With none, Linux substitutes that commit's flake
+          # package from the binary cache (route 0) and Windows installs the
+          # commit's `pin-<commit>` prerelease (route 0w); a cache miss, and
+          # macOS, build the pinned commit from source.
+          gh-token: ${{ github.token }}
+          # The job's own token lasts as long as the job, so setup-dev-env
+          # needs no credential broker here.
+
+      - name: Record engine and source identity
+        run: |
+          pwd
+          git rev-parse HEAD
+          command -v repro
+          repro --version
+
+      - name: repro build
+        # A bare `repro build` builds the test binaries (`test-builds`):
+        # this library has no other product. `just build` runs the same.
+        run: dev-exec repro build
+
+      - name: repro test
+        # Materialises the `test` collection. `just test` runs the same.
+        run: dev-exec repro test
+
+      # The same diagnostics upload as the job above; see the note there.
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reprobuild-logs-linux-arm64
           path: |
             .repro/build/*/build-failure-report.json
             .repro/build/*/build-engine-cache/actions/
