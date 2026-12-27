@@ -36,6 +36,8 @@ jobs:
   reprobuild:
     name: ${{ matrix.os }}-${{ matrix.arch }} — repro build/test ${{ matrix.os == 'windows' && matrix.arch == 'arm64' && '(x64 emulation)' || '' }}
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -64,23 +66,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Mint a GitHub App installation token via the CI Token Provider
-      # app so the reprobuild flake/sibling steps can clone private
-      # metacraft-labs repos (codetracer-native-recorder, runquota,
-      # repo-workspaces, etc.).  GitHub free plan restricts org-level
-      # secrets with visibility ALL from being readable in private repos,
-      # so we mint per-run tokens from the app secrets stored at repo
-      # level (CI_TOKEN_PROVIDER_APP_ID + CI_TOKEN_PROVIDER_PRIVATE_KEY).
-      # Minted before the sibling clones so the workspace-lock manifest
-      # checkout (private metacraft-manifests) can authenticate.
-      - name: Mint installation token for cross-repo sibling clones
-        id: ci_token
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
       - name: Setup dev env (reprobuild flavor)
         # setup-dev-env clones the siblings listed in .github/sibling-repos
         # (codetracer-trace-format, codetracer-trace-format-nim) at the
@@ -97,17 +82,9 @@ jobs:
           # package from the binary cache (route 0) and Windows installs the
           # commit's `pin-<commit>` prerelease (route 0w); a cache miss, and
           # macOS, build the pinned commit from source.
-          gh-token: ${{ steps.ci_token.outputs.token }}
-          # The installation token above expires one hour after it is minted,
-          # and building reprobuild from source takes about that long on its
-          # own: the linux-x64 job on e5e9c1b minted it at 19:03 and its first
-          # `repro exec` fetched nixpkgs at 20:09, which GitHub answered with
-          # `401 Bad credentials`. These two inputs start setup-dev-env's job
-          # credential broker, which re-mints the Nix GitHub credential before
-          # it expires for the rest of the job (not on Windows, which has no
-          # Nix). Git's credential is not covered; see the refresh steps below.
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          app-private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          # Every repository this job reads is public, so the job's own token,
+          # which lasts as long as the job, is all it needs.
+          gh-token: ${{ github.token }}
 
       - name: Record engine and source identity
         run: |
@@ -116,30 +93,10 @@ jobs:
           command -v repro
           repro --version
 
-      - name: Refresh authentication before repro build
-        # The broker keeps Nix's credential fresh, but the Git credential
-        # setup-dev-env installs is still the token minted at job start,
-        # frozen into each step's environment, so a Git fetch of a private
-        # metacraft-labs repository after the first hour fails. Re-mint it
-        # before each phase, as setup-dev-env's README directs; with the
-        # broker running, these steps leave Nix's credential to the broker.
-        uses: metacraft-labs/metacraft-github-actions/refresh-build-auth@dev
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
       - name: repro build
         # A bare `repro build` builds the test binaries (`test-builds`):
         # this library has no other product. `just build` runs the same.
         run: dev-exec repro build
-
-      - name: Refresh authentication before repro test
-        uses: metacraft-labs/metacraft-github-actions/refresh-build-auth@dev
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
 
       - name: repro test
         # Materialises the `test` collection. `just test` runs the same.
