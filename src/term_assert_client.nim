@@ -39,7 +39,10 @@ type
     when defined(windows):
       pipeHandle: Handle
     else:
-      fd*: cint
+      ## `-1` is the never-connected sentinel. POSIX zero-initializes a default
+      ## object to `0`, which is also a live descriptor when stdin was closed
+      ## and `connect` received that slot. `close` stores `-1` after release.
+      fd*: cint = -1
     closed*: bool
 
   TuiTestClientError* = object of CatchableError
@@ -127,11 +130,11 @@ when defined(windows):
 else:
   when defined(gcDestructors):
     proc `=destroy`*(c: TuiTestClient) =
-      if not c.closed and c.fd > 2:
+      if not c.closed and c.fd >= 0:
         discard posix.close(c.fd)
   else:
     proc `=destroy`*(c: var TuiTestClient) =
-      if not c.closed and c.fd > 2:
+      if not c.closed and c.fd >= 0:
         discard posix.close(c.fd)
 
   proc raiseClient(ctx: string) {.noreturn.} =
@@ -173,10 +176,12 @@ else:
     not c.closed and c.fd >= 0
 
   proc close*(c: var TuiTestClient) =
-    if not c.closed and c.fd > 2:
+    if c.closed:
+      return
+    if c.fd >= 0:
       discard posix.close(c.fd)
       c.fd = -1
-      c.closed = true
+    c.closed = true
 
   proc writeAll(fd: cint; data: string) =
     var off = 0
