@@ -125,6 +125,59 @@ when defined(windows):
         var client = connectHarness(path)
         client.close()
 
+    test "never-connected client is not connected":
+      var client = TuiTestClient()
+      check not client.isConnected
+      boundedOperation:
+        expect TuiTestClientError:
+          discard client.ping()
+      client.close()
+      check not client.isConnected
+      client.close()
+      check not client.isConnected
+      boundedOperation:
+        expect TuiTestClientError:
+          discard client.ping()
+
+    test "closed client stays disconnected after double close":
+      let path = "\\\\.\\pipe\\TermAssert-close-" & $getCurrentProcessId()
+      let started = getMonoTime()
+      let child = startProcess(getAppFilename(), args = @["--tac-pipe-server", path],
+                               options = {})
+      var terminal = false
+      defer:
+        if not terminal:
+          if peekExitCode(child) < 0: terminate(child)
+          let code = waitForExit(child, 5000)
+          doAssert code >= 0, "owned fixture did not terminate"
+        close(child)
+      let widePath = newWideCString(path)
+      while waitNamedPipe(widePath, 10) == 0:
+        doAssert peekExitCode(child) < 0, "fixture failed before pipe readiness"
+        doAssert (getMonoTime() - started).inMilliseconds < 5000,
+          "fixture pipe readiness timeout"
+        os.sleep(10)
+      var client = connectHarness(path)
+      check client.isConnected
+      boundedOperation:
+        check client.ping()
+      boundedOperation:
+        client.requestScreenshot("first")
+      boundedOperation:
+        client.requestExit(0)
+      client.close()
+      check not client.isConnected
+      client.close()
+      check not client.isConnected
+      boundedOperation:
+        expect TuiTestClientError:
+          discard client.ping()
+      let remaining = max(1, 10000 - int((getMonoTime() - started).inMilliseconds))
+      let code = waitForExit(child, remaining)
+      terminal = code >= 0
+      check terminal
+      check code == 0
+
     test "deadline cancels read started after its first cancellation":
       let path = "\\\\.\\pipe\\TermAssert-gap-" & $getCurrentProcessId()
       let started = getMonoTime()
@@ -216,6 +269,47 @@ else:
       result = waitpid(pid, status, 0)
       if result != -1 or errno != EINTR: return
 
+  proc servePing(lfd: cint) =
+    discard alarm(10)
+    let sh = posix.accept(SocketHandle(lfd), nil, nil)
+    doAssert sh.cint != -1
+    let cfd = sh.cint
+    defer: discard posix.close(cfd)
+    var line = ""
+    while true:
+      var ch: char
+      let n = posix.read(cfd, addr ch, 1)
+      doAssert n == 1
+      if ch == '\n': break
+      line.add ch
+    let parsed = parseJson(line)
+    doAssert parsed == %*{"cmd": "ping"}
+    let data = $(%*{"ok": true, "pong": true}) & "\n"
+    var offset = 0
+    while offset < data.len:
+      let n = posix.write(cfd, unsafeAddr data[offset], data.len - offset)
+      doAssert n > 0
+      offset += n
+
+  proc stdioStillOpen(): bool =
+    fcntl(0, F_GETFD) != -1 and fcntl(1, F_GETFD) != -1 and fcntl(2, F_GETFD) != -1
+
+  proc expectNotConnectedRequest(client: var TuiTestClient) =
+    var raised = false
+    try:
+      discard client.ping()
+    except TuiTestClientError as e:
+      raised = true
+      check e.msg == "client is not connected"
+    check raised
+
+  proc boundClient(client: var TuiTestClient) =
+    var timeout = Timeval(tv_sec: Time(5), tv_usec: Suseconds(0))
+    doAssert setsockopt(SocketHandle(client.fd), SOL_SOCKET, SO_RCVTIMEO,
+                       addr timeout, SockLen(sizeof(timeout))) == 0
+    doAssert setsockopt(SocketHandle(client.fd), SOL_SOCKET, SO_SNDTIMEO,
+                       addr timeout, SockLen(sizeof(timeout))) == 0
+
   suite "TermAssertClient smoke":
     test "connect + ping + screenshot + exit":
       let path = allocPath()
@@ -259,6 +353,104 @@ else:
       client.requestScreenshot("first")
       client.requestExit(0)
       check client.isConnected
+      var status: cint
+      let waited = reap(child, status)
+      reaped = waited == child
+      check waited == child
+      check WIFEXITED(status)
+      check WEXITSTATUS(status) == 0
+
+    test "never-connected client is not connected":
+      # A request on a default client used to write to and read from fd 0 and
+      # could block forever, so the whole case runs under a five-second alarm.
+      discard alarm(5)
+      defer: discard alarm(0)
+      var client = TuiTestClient()
+      doAssert not client.isConnected
+      check not client.isConnected
+      expectNotConnectedRequest(client)
+      check stdioStillOpen()
+      client.close()
+      check not client.isConnected
+      check stdioStillOpen()
+      client.close()
+      check not client.isConnected
+      check stdioStillOpen()
+      expectNotConnectedRequest(client)
+
+    test "closed client stays disconnected after double close":
+      discard alarm(10)
+      defer: discard alarm(0)
+      let path = allocPath()
+      let lfd = startServer(path)
+      defer:
+        discard posix.close(lfd)
+        discard unlink(cstring(path))
+      let child = fork()
+      doAssert child >= 0
+      if child == 0:
+        try:
+          servePing(lfd)
+          exitnow(0)
+        except Exception:
+          exitnow(1)
+      var reaped = false
+      defer:
+        if not reaped:
+          discard kill(child, SIGKILL)
+          var status: cint
+          discard reap(child, status)
+      var client = connectHarness(path)
+      defer: client.close()
+      boundClient(client)
+      check client.isConnected
+      check client.ping()
+      client.close()
+      check not client.isConnected
+      client.close()
+      check not client.isConnected
+      expectNotConnectedRequest(client)
+      var status: cint
+      let waited = reap(child, status)
+      reaped = waited == child
+      check waited == child
+      check WIFEXITED(status)
+      check WEXITSTATUS(status) == 0
+
+    test "connection works when standard input is closed":
+      discard alarm(10)
+      defer: discard alarm(0)
+      let path = allocPath()
+      let lfd = startServer(path)
+      defer:
+        discard posix.close(lfd)
+        discard unlink(cstring(path))
+      let child = fork()
+      doAssert child >= 0
+      if child == 0:
+        discard posix.close(lfd)
+        discard alarm(8)
+        try:
+          # Closing stdin frees descriptor 0, so connect may receive it.
+          doAssert posix.close(0) == 0
+          var client = connectHarness(path)
+          if not client.isConnected: exitnow(20)
+          boundClient(client)
+          if not client.ping(): exitnow(21)
+          client.close()
+          if client.isConnected: exitnow(22)
+          client.close()
+          if client.isConnected: exitnow(23)
+          exitnow(0)
+        except Exception:
+          exitnow(1)
+      var reaped = false
+      defer:
+        if not reaped:
+          discard kill(child, SIGKILL)
+          var status: cint
+          discard reap(child, status)
+      servePing(lfd)
       var status: cint
       let waited = reap(child, status)
       reaped = waited == child
