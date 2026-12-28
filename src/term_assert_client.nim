@@ -158,6 +158,22 @@ else:
     if sh.cint == -1:
       raiseClient("socket")
     let s = sh.cint
+    # Mark close-on-exec before connect so a program started with exec afterwards
+    # does not inherit this descriptor. macOS has no atomic SOCK_CLOEXEC form, so
+    # the flag is applied with fcntl; a small window remains between socket() and
+    # fcntl() if another thread execs concurrently. errno is saved before close,
+    # which can change it.
+    let fdFlags = fcntl(s, F_GETFD)
+    if fdFlags == -1:
+      let e = osLastError()
+      discard posix.close(s)
+      raise newException(TuiTestClientError,
+        "fcntl: " & osErrorMsg(e) & " (errno=" & $int(e) & ")")
+    if fcntl(s, F_SETFD, fdFlags or FD_CLOEXEC) == -1:
+      let e = osLastError()
+      discard posix.close(s)
+      raise newException(TuiTestClientError,
+        "fcntl: " & osErrorMsg(e) & " (errno=" & $int(e) & ")")
     var addrUn: Sockaddr_un
     addrUn.sun_family = typeof(addrUn.sun_family)(AF_UNIX)
     if path.len >= sizeof(addrUn.sun_path):
