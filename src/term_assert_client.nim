@@ -40,6 +40,11 @@ type
       pipeHandle: Handle
     else:
       fd*: cint
+      ## True only after `connect` has taken ownership of `fd`. A zero-initialised
+      ## object (`var c: TuiTestClient`, `default`, a failed connect's `result`,
+      ## a moved-from value) has `owned == false` and `fd == 0`, so it is not
+      ## connected and `close` / `=destroy` must not touch descriptor 0.
+      owned: bool
     closed*: bool
 
   TuiTestClientError* = object of CatchableError
@@ -127,11 +132,11 @@ when defined(windows):
 else:
   when defined(gcDestructors):
     proc `=destroy`*(c: TuiTestClient) =
-      if not c.closed and c.fd > 2:
+      if c.owned and not c.closed:
         discard posix.close(c.fd)
   else:
     proc `=destroy`*(c: var TuiTestClient) =
-      if not c.closed and c.fd > 2:
+      if c.owned and not c.closed:
         discard posix.close(c.fd)
 
   proc raiseClient(ctx: string) {.noreturn.} =
@@ -167,16 +172,17 @@ else:
       discard posix.close(s)
       raise newException(TuiTestClientError,
         "connect(" & path & "): " & osErrorMsg(e))
-    result = TuiTestClient(fd: s, closed: false)
+    result = TuiTestClient(fd: s, closed: false, owned: true)
 
   proc isConnected*(c: TuiTestClient): bool {.inline.} =
-    not c.closed and c.fd >= 0
+    c.owned and not c.closed
 
   proc close*(c: var TuiTestClient) =
-    if not c.closed and c.fd > 2:
+    if c.owned and not c.closed:
       discard posix.close(c.fd)
-      c.fd = -1
-      c.closed = true
+    c.owned = false
+    c.fd = -1
+    c.closed = true
 
   proc writeAll(fd: cint; data: string) =
     var off = 0
