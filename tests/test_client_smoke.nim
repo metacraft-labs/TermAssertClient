@@ -305,7 +305,7 @@ when defined(windows):
       check code == 125 # Timeout is expected failure, never protocol success.
 
 else:
-  import std/posix
+  import std/[posix, osproc]
 
   proc allocPath(): string =
     var dir = getEnv("TMPDIR")
@@ -381,6 +381,45 @@ else:
       let n = posix.write(cfd, unsafeAddr data[offset], data.len - offset)
       doAssert n > 0
       offset += n
+
+  proc serveUntilEof(lfd: cint; readyFd: cint) =
+    ## Accept one client, arm its read timeout, tell the parent, then require EOF.
+    discard alarm(10)
+    let sh = posix.accept(SocketHandle(lfd), nil, nil)
+    doAssert sh.cint != -1
+    discard posix.close(lfd)
+    let cfd = sh.cint
+    defer: discard posix.close(cfd)
+    var timeout = Timeval(tv_sec: Time(5), tv_usec: Suseconds(0))
+    doAssert setsockopt(SocketHandle(cfd), SOL_SOCKET, SO_RCVTIMEO,
+                       addr timeout, SockLen(sizeof(timeout))) == 0
+    var ready: char = 'R'
+    doAssert posix.write(readyFd, addr ready, 1) == 1
+    discard posix.close(readyFd)
+    var ch: char
+    while true:
+      let n = posix.read(cfd, addr ch, 1)
+      if n < 0:
+        if errno == EINTR: continue
+        # Timed out or failed: the connection was still open.
+        exitnow(1)
+      if n == 0:
+        return
+      # Unexpected payload: the peer wrote instead of closing.
+      exitnow(2)
+
+  proc readReady(fd: cint) =
+    var ready: char
+    while true:
+      let n = posix.read(fd, addr ready, 1)
+      if n < 0 and errno == EINTR: continue
+      doAssert n == 1 and ready == 'R'
+      return
+
+  proc stopOwnedHelper(helper: Process) =
+    if peekExitCode(helper) < 0:
+      terminate(helper)
+    doAssert waitForExit(helper, 5000) >= 0, "owned exec helper did not terminate"
 
   proc stdioStillOpen(): bool =
     fcntl(0, F_GETFD) != -1 and fcntl(1, F_GETFD) != -1 and fcntl(2, F_GETFD) != -1
@@ -643,3 +682,109 @@ else:
       check waited == child
       check WIFEXITED(status)
       check WEXITSTATUS(status) == 0
+
+    test "connected socket is close-on-exec":
+      discard alarm(10)
+      defer: discard alarm(0)
+      let path = allocPath()
+      let lfd = startServer(path)
+      defer:
+        discard posix.close(lfd)
+        discard unlink(cstring(path))
+      let child = fork()
+      doAssert child >= 0
+      if child == 0:
+        try:
+          servePing(lfd)
+          exitnow(0)
+        except Exception:
+          exitnow(1)
+      var reaped = false
+      defer:
+        if not reaped:
+          discard kill(child, SIGKILL)
+          var status: cint
+          discard reap(child, status)
+      var client = connectHarness(path)
+      defer: client.close()
+      boundClient(client)
+      let flags = fcntl(client.fd, F_GETFD)
+      check flags != -1
+      check (flags and FD_CLOEXEC) != 0
+      # Close-on-exec must not close the descriptor in a child made by fork
+      # without exec: that child still owns the connection.
+      let kid = fork()
+      doAssert kid >= 0
+      if kid == 0:
+        if fcntl(client.fd, F_GETFD) == -1: exitnow(1)
+        exitnow(0)
+      var kidStatus: cint
+      let kidWaited = reap(kid, kidStatus)
+      check kidWaited == kid
+      check WIFEXITED(kidStatus)
+      check WEXITSTATUS(kidStatus) == 0
+      check client.ping()
+      client.close()
+      var status: cint
+      let waited = reap(child, status)
+      reaped = waited == child
+      check waited == child
+      check WIFEXITED(status)
+      check WEXITSTATUS(status) == 0
+
+    test "exec helper does not keep the harness connection":
+      # After close, the server must see EOF while an exec'd helper is still
+      # running. startProcess is used with default descriptor inheritance:
+      # extra fds stay open across exec unless the library set FD_CLOEXEC.
+      # The helper is ended only by its Process handle, in every outcome.
+      discard alarm(15)
+      defer: discard alarm(0)
+      let path = allocPath()
+      let lfd = startServer(path)
+      defer:
+        discard posix.close(lfd)
+        discard unlink(cstring(path))
+      var readyPipe: array[0..1, cint]
+      doAssert pipe(readyPipe) == 0
+      let child = fork()
+      doAssert child >= 0
+      if child == 0:
+        discard posix.close(readyPipe[0])
+        try:
+          serveUntilEof(lfd, readyPipe[1])
+          exitnow(0)
+        except Exception:
+          exitnow(1)
+      discard posix.close(readyPipe[1])
+      var reaped = false
+      defer:
+        if not reaped:
+          discard kill(child, SIGKILL)
+          var status: cint
+          discard reap(child, status)
+        discard posix.close(readyPipe[0])
+      var client = connectHarness(path)
+      defer: client.close()
+      boundClient(client)
+      check client.isConnected
+      readReady(readyPipe[0])
+
+      let sleepExe = findExe("sleep", followSymlinks = false)
+      doAssert sleepExe.len > 0, "sleep executable is required for the exec helper"
+      let helper = startProcess(sleepExe, args = @["20"])
+      defer:
+        try:
+          stopOwnedHelper(helper)
+        finally:
+          close(helper)
+
+      check peekExitCode(helper) < 0
+      client.close()
+      check not client.isConnected
+      var status: cint
+      let waited = reap(child, status)
+      reaped = waited == child
+      check waited == child
+      check WIFEXITED(status)
+      check WEXITSTATUS(status) == 0
+      check peekExitCode(helper) < 0
