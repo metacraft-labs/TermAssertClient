@@ -98,6 +98,7 @@ jobs:
           # Every repository this job reads is public, so the job's own token,
           # which lasts as long as the job, is all it needs.
           gh-token: ${{ github.token }}
+          repositories: TermAssertClient
 
       - name: Record engine and source identity
         run: |
@@ -187,6 +188,7 @@ jobs:
           # commit's `pin-<commit>` prerelease (route 0w); a cache miss, and
           # macOS, build the pinned commit from source.
           gh-token: ${{ github.token }}
+          repositories: TermAssertClient
           # The job's own token lasts as long as the job, so setup-dev-env
           # needs no credential broker here.
 
